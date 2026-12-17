@@ -3,6 +3,7 @@
 Changes since v2.11.0:
 
 - ci: call the shared Update SDKs workflow instead of the inline script (#211) (matt-edmondson)
+- Regenerate package validation suppressions after Polyfill 12 [patch] (matt-edmondson)
 - Pin System.Text.Json to 10.0.16 and enable transitive pinning (#210) (matt-edmondson)
 - Reject bytes after the end of a Brotli stream [patch] (#179) (matt-edmondson)
 - Report a member's own exception as a failed JSON serialize or deserialize [patch] (#203) (matt-edmondson)
