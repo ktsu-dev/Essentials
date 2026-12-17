@@ -2,6 +2,8 @@
 
 Changes since v2.11.0:
 
+- Pin System.Text.Json to 10.0.16 and enable transitive pinning (#210) (matt-edmondson)
+- Reject bytes after the end of a Brotli stream [patch] (#179) (matt-edmondson)
 - Report a member's own exception as a failed JSON serialize or deserialize [patch] (#203) (matt-edmondson)
 - Run native commands with an empty standard input [patch] (#204) (matt-edmondson)
 - Throw for a corrupt struct or primitive record instead of reading zeros [patch] (#205) (matt-edmondson)
