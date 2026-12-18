@@ -236,6 +236,47 @@ public sealed class SerializationRoundTripTests
 		Assert.AreEqual("hi", back?.DisplayName);
 	}
 
+	// YAML wrote a string holding a line break as a folded block scalar, and a block scalar reads every line break
+	// back as \n, so \r\n, a lone \r and U+0085 were changed while the serialize reported success (issue #213).
+	private static readonly string[] LineBreakStrings = ["line1\r\nline2\r\n", "a\rb", "end\r", "a\u0085b", "a\u2028b\u2029c", "plain\nlf"];
+
+	[TestMethod]
+	[DynamicData(nameof(Serializers))]
+	public void Line_Breaks_In_Strings_Survive_A_Round_Trip(ISerializationProvider serializer, string name)
+	{
+		foreach (string value in LineBreakStrings)
+		{
+			Settings original = new() { DisplayName = value, Tags = [value] };
+
+			using StringWriter writer = new();
+			Assert.IsTrue(serializer.TrySerialize(original, writer), $"{name} could not serialize {Escape(value)}");
+			string text = writer.ToString();
+			Settings? back = serializer.Deserialize<Settings>(text);
+
+			Assert.IsNotNull(back, $"{name} could not read back what it wrote:\n{text}");
+			Assert.AreEqual(value, back.DisplayName, $"{name} changed the line breaks of {Escape(value)} in a property:\n{text}");
+			Assert.AreEqual(value, back.Tags.Single(), $"{name} changed the line breaks of {Escape(value)} in a list:\n{text}");
+		}
+	}
+
+	[TestMethod]
+	public void Yaml_Keeps_Line_Breaks_In_A_Top_Level_String()
+	{
+		ISerializationProvider serializer = new YamlSerializationProvider();
+		foreach (string value in LineBreakStrings)
+		{
+			string text = serializer.Serialize(value);
+			Assert.AreEqual(value, serializer.Deserialize<string>(text), $"YAML changed the line breaks of {Escape(value)}:\n{text}");
+		}
+	}
+
+	private static string Escape(string value) => value
+		.Replace("\r", "\\r", StringComparison.Ordinal)
+		.Replace("\n", "\\n", StringComparison.Ordinal)
+		.Replace("\u0085", "\\u0085", StringComparison.Ordinal)
+		.Replace("\u2028", "\\u2028", StringComparison.Ordinal)
+		.Replace("\u2029", "\\u2029", StringComparison.Ordinal);
+
 	public sealed class Settings
 	{
 		public string DisplayName { get; set; } = string.Empty;
