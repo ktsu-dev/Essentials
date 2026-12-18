@@ -46,6 +46,11 @@ public class TomlSerializationProvider : ISerializationProvider
 	/// date-time converted to the machine's local offset and to millisecond precision, so the offset and the
 	/// ticks below a millisecond would be lost (issue #177). A date-time written by hand is still read by Tomlyn,
 	/// which keeps its offset.
+	/// <para>
+	/// A <see cref="DateTime"/> stays a TOML local date-time, as Tomlyn writes it, but with all seven fractional
+	/// digits rather than Tomlyn's default three, so a value such as <see cref="DateTime.UtcNow"/> reads back equal
+	/// to itself (issue #214). Tomlyn's read path already restores every digit.
+	/// </para>
 	/// </remarks>
 	private static object? ToTomlValue(object value) => value switch
 	{
@@ -57,12 +62,13 @@ public class TomlSerializationProvider : ISerializationProvider
 		char character => character.ToString(),
 		Version version => version.ToString(),
 		DateTimeOffset moment => moment.ToString("O", CultureInfo.InvariantCulture),
+		DateTime moment => new TomlDateTime(new DateTimeOffset(DateTime.SpecifyKind(moment, DateTimeKind.Unspecified), TimeSpan.Zero), 7, TomlDateTimeKind.LocalDateTime),
 		_ => null,
 	};
 
 	/// <summary>
-	/// Reports whether <paramref name="type"/> is a sequence of one of the scalars <see cref="ToTomlValue"/> writes
-	/// as a string. Tomlyn runs <see cref="TomlModelOptions.ConvertToToml"/> on a list or array as a whole, never on
+	/// Reports whether <paramref name="type"/> is a sequence of one of the scalars <see cref="ToTomlValue"/> converts,
+	/// most of which it writes as strings. Tomlyn runs <see cref="TomlModelOptions.ConvertToToml"/> on a list or array as a whole, never on
 	/// its items, so without this a <c>List&lt;Guid&gt;</c> would be written as empty tables that read back as
 	/// defaults (issue #207). Reading needs nothing extra: Tomlyn runs <see cref="ToModelValue"/> on each item.
 	/// </summary>
@@ -75,7 +81,7 @@ public class TomlSerializationProvider : ISerializationProvider
 				Type item = candidate.GetGenericArguments()[0];
 				item = Nullable.GetUnderlyingType(item) ?? item;
 				if (item == typeof(Guid) || item == typeof(decimal) || item == typeof(TimeSpan) || typeof(Uri).IsAssignableFrom(item)
-					|| item == typeof(char) || item == typeof(Version) || item == typeof(DateTimeOffset))
+					|| item == typeof(char) || item == typeof(Version) || item == typeof(DateTimeOffset) || item == typeof(DateTime))
 				{
 					return true;
 				}
