@@ -82,6 +82,10 @@ public sealed class SerializationRoundTripTests
 			// checked on its own.
 			Recorded = new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.FromHours(-7)).AddTicks(1234567),
 			Schema = new Version(1, 2, 3),
+
+			// TOML wrote a DateTime at millisecond precision, so the ticks below a millisecond were lost
+			// while the serialize reported success (issue #214).
+			Stamp = new DateTime(2026, 12, 18, 10, 20, 30, DateTimeKind.Unspecified).AddTicks(1234567),
 		};
 
 		using StringWriter writer = new();
@@ -100,6 +104,7 @@ public sealed class SerializationRoundTripTests
 		Assert.AreEqual(original.Recorded, back.Recorded, $"{name} lost a DateTimeOffset's instant:\n{text}");
 		Assert.AreEqual(original.Recorded.Offset, back.Recorded.Offset, $"{name} lost a DateTimeOffset's offset:\n{text}");
 		Assert.AreEqual(original.Schema, back.Schema, $"{name} lost a Version:\n{text}");
+		Assert.AreEqual(original.Stamp, back.Stamp, $"{name} lost a DateTime's sub-millisecond ticks:\n{text}");
 	}
 
 	[TestMethod]
@@ -119,6 +124,7 @@ public sealed class SerializationRoundTripTests
 			Recorded = [new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.FromHours(-7))],
 			Letters = ['a', 'b'],
 			OptionalIds = [new Guid("0f8fad5b-d9cb-469f-a165-70867728950e")],
+			Stamps = [new DateTime(2026, 12, 18, 10, 20, 30, DateTimeKind.Unspecified).AddTicks(1234567)],
 		};
 
 		using StringWriter writer = new();
@@ -137,6 +143,7 @@ public sealed class SerializationRoundTripTests
 		Assert.AreEqual(original.Recorded[0].Offset, back.Recorded.Single().Offset, $"{name} lost a DateTimeOffset's offset in a list:\n{text}");
 		CollectionAssert.AreEqual(original.Letters, back.Letters, $"{name} lost a char list:\n{text}");
 		CollectionAssert.AreEqual(original.OptionalIds, back.OptionalIds, $"{name} lost a nullable Guid list:\n{text}");
+		CollectionAssert.AreEqual(original.Stamps, back.Stamps, $"{name} lost a DateTime's sub-millisecond ticks in a list:\n{text}");
 	}
 
 	[TestMethod]
@@ -315,6 +322,8 @@ public sealed class SerializationRoundTripTests
 		public Collection<char> Letters { get; set; } = [];
 
 		public Collection<Guid?> OptionalIds { get; set; } = [];
+
+		public Collection<DateTime> Stamps { get; set; } = [];
 	}
 
 	public sealed class Scalars
@@ -336,5 +345,7 @@ public sealed class SerializationRoundTripTests
 		public DateTimeOffset Recorded { get; set; }
 
 		public Version? Schema { get; set; }
+
+		public DateTime Stamp { get; set; }
 	}
 }
