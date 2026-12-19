@@ -90,6 +90,34 @@ public sealed class TomlWideScalarTests
 		Assert.AreEqual(ulong.MaxValue, back?.Huge);
 	}
 
+	[TestMethod]
+	public void Toml_Reads_Hand_Written_Numbers_Into_Wide_Scalars()
+	{
+		// A TOML file written by hand holds these as plain integers or floats rather than the strings this
+		// provider writes, so both forms are read.
+		ISerializationProvider serializer = new TomlSerializationProvider();
+		string toml = "big = -42\nhuge = 7\n";
+#if NET5_0_OR_GREATER
+		toml += "half = 2.5\nhalves = [3]\n";
+#endif
+#if NET7_0_OR_GREATER
+		toml += "id128 = -9\ncounter128 = 9\n";
+#endif
+		TomlWideScalars? back = serializer.Deserialize<TomlWideScalars>(toml);
+
+		Assert.IsNotNull(back);
+		Assert.AreEqual(new BigInteger(-42), back.Big);
+		Assert.AreEqual(7UL, back.Huge);
+#if NET5_0_OR_GREATER
+		Assert.AreEqual((Half)2.5, back.Half);
+		CollectionAssert.AreEqual(new[] { (Half)3 }, back.Halves.ToArray());
+#endif
+#if NET7_0_OR_GREATER
+		Assert.AreEqual((Int128)(-9), back.Id128);
+		Assert.AreEqual((UInt128)9, back.Counter128);
+#endif
+	}
+
 	[SuppressMessage("Usage", "CA2227:Collection properties should be read only", Justification = "A settable collection is what a settings class written for a serializer usually has, and not every serializer here fills a read-only one.")]
 	public sealed class TomlWideScalars
 	{
