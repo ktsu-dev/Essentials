@@ -8,6 +8,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
@@ -63,8 +64,53 @@ public class TomlSerializationProvider : ISerializationProvider
 		Version version => version.ToString(),
 		DateTimeOffset moment => moment.ToString("O", CultureInfo.InvariantCulture),
 		DateTime moment => new TomlDateTime(new DateTimeOffset(DateTime.SpecifyKind(moment, DateTimeKind.Unspecified), TimeSpan.Zero), 7, TomlDateTimeKind.LocalDateTime),
+		_ => ToTomlWideValue(value),
+	};
+
+	/// <summary>
+	/// Writes the scalars Tomlyn loses or misrepresents for want of a TOML type (issue #218). A
+	/// <see cref="BigInteger"/>, <c>Half</c>, <c>Int128</c> or <c>UInt128</c> is an invariant string (<c>"R"</c> for
+	/// <c>Half</c>), where Tomlyn wrote an empty table that read back as zero. A <see cref="ulong"/> above
+	/// <see cref="long.MaxValue"/> is a string too, since a TOML integer is signed 64-bit and Tomlyn wrapped it to a
+	/// negative number; a smaller one stays an integer. A <c>TimeOnly</c> is a TOML local time with all seven
+	/// fractional digits rather than Tomlyn's three, as a <see cref="DateTime"/> is.
+	/// </summary>
+	private static object? ToTomlWideValue(object value) => value switch
+	{
+		BigInteger number => number.ToString(CultureInfo.InvariantCulture),
+		ulong number when number > long.MaxValue => number.ToString(CultureInfo.InvariantCulture),
+		ulong number => (long)number,
+#if NET5_0_OR_GREATER
+		Half number => number.ToString("R", CultureInfo.InvariantCulture),
+#endif
+#if NET6_0_OR_GREATER
+		TimeOnly time => new TomlDateTime(new DateTimeOffset(DateTime.MinValue.Add(time.ToTimeSpan()), TimeSpan.Zero), 7, TomlDateTimeKind.LocalTime),
+#endif
+#if NET7_0_OR_GREATER
+		Int128 number => number.ToString(CultureInfo.InvariantCulture),
+		UInt128 number => number.ToString(CultureInfo.InvariantCulture),
+#endif
 		_ => null,
 	};
+
+	/// <summary>
+	/// Reports whether <paramref name="type"/> is one of the scalars <see cref="ToTomlWideValue"/> writes, so a list
+	/// of them is written item by item too.
+	/// </summary>
+	private static bool IsWideScalar(Type type)
+		=> type == typeof(BigInteger)
+		|| type == typeof(ulong)
+#if NET5_0_OR_GREATER
+		|| type == typeof(Half)
+#endif
+#if NET6_0_OR_GREATER
+		|| type == typeof(TimeOnly)
+#endif
+#if NET7_0_OR_GREATER
+		|| type == typeof(Int128)
+		|| type == typeof(UInt128)
+#endif
+		;
 
 	/// <summary>
 	/// Reports whether <paramref name="type"/> is a sequence of one of the scalars <see cref="ToTomlValue"/> converts,
@@ -80,6 +126,11 @@ public class TomlSerializationProvider : ISerializationProvider
 			{
 				Type item = candidate.GetGenericArguments()[0];
 				item = Nullable.GetUnderlyingType(item) ?? item;
+				if (IsWideScalar(item))
+				{
+					return true;
+				}
+
 				if (item == typeof(Guid) || item == typeof(decimal) || item == typeof(TimeSpan) || typeof(Uri).IsAssignableFrom(item)
 					|| item == typeof(char) || item == typeof(Version) || item == typeof(DateTimeOffset) || item == typeof(DateTime))
 				{
@@ -126,9 +177,36 @@ public class TomlSerializationProvider : ISerializationProvider
 			string text when type == typeof(Version) => Version.Parse(text),
 			string text when type == typeof(DateTimeOffset) => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
 			long or double when type == typeof(decimal) => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
-			_ => null,
+			_ => ToWideModelValue(value, type),
 		};
 	}
+
+	/// <summary>
+	/// Reads back the scalars <see cref="ToTomlWideValue"/> writes. A <see cref="ulong"/> written as a TOML integer,
+	/// including the negative one an earlier version wrote for a value above <see cref="long.MaxValue"/>, is left to
+	/// Tomlyn, which reads it back as the same bits.
+	/// </summary>
+	private static object? ToWideModelValue(object value, Type type) => value switch
+	{
+		string text when type == typeof(BigInteger) => BigInteger.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture),
+		long number when type == typeof(BigInteger) => new BigInteger(number),
+		string text when type == typeof(ulong) => ulong.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture),
+#if NET5_0_OR_GREATER
+		string text when type == typeof(Half) => Half.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
+		double number when type == typeof(Half) => (Half)number,
+		long number when type == typeof(Half) => (Half)number,
+#endif
+#if NET6_0_OR_GREATER
+		TomlDateTime time when type == typeof(TimeOnly) => TimeOnly.FromTimeSpan(time.DateTime.TimeOfDay),
+#endif
+#if NET7_0_OR_GREATER
+		string text when type == typeof(Int128) => Int128.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture),
+		long number when type == typeof(Int128) => (Int128)number,
+		string text when type == typeof(UInt128) => UInt128.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture),
+		long number when type == typeof(UInt128) && number >= 0 => (UInt128)number,
+#endif
+		_ => null,
+	};
 
 	/// <summary>
 	/// Gets the conventional file extension for TOML, including the leading dot.
