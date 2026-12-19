@@ -147,6 +147,54 @@ public sealed class SerializationRoundTripTests
 	}
 
 	[TestMethod]
+	[DynamicData(nameof(ScalarSerializers))]
+	public void Common_Scalars_Survive_A_Round_Trip_Inside_Nested_Lists_And_Arrays(ISerializationProvider serializer, string name)
+	{
+		// TOML converted the items of a scalar list only one level deep, so a list of lists or a jagged array
+		// wrote its inner items as empty tables that read back as defaults, while the serialize reported
+		// success (issue #217).
+		NestedScalarLists original = new()
+		{
+			Groups = [[new Guid("11111111-2222-3333-4444-555555555555")], []],
+			Schedules = [[TimeSpan.FromSeconds(90)], [TimeSpan.Zero, TimeSpan.FromHours(1)]],
+			Tiers = [[12.34m, 0.5m]],
+			Stamps = [[new DateTime(2026, 12, 18, 10, 20, 30, DateTimeKind.Unspecified).AddTicks(1234567)]],
+		};
+
+		using StringWriter writer = new();
+		Assert.IsTrue(serializer.TrySerialize(original, writer), $"{name} could not serialize the nested lists");
+		string text = writer.ToString();
+		NestedScalarLists? back = serializer.Deserialize<NestedScalarLists>(text);
+
+		Assert.IsNotNull(back, $"{name} could not read back what it wrote:\n{text}");
+		AssertNested(original.Groups, back.Groups, $"{name} lost a list of Guid lists:\n{text}");
+		AssertNested(original.Schedules, back.Schedules, $"{name} lost a jagged TimeSpan array:\n{text}");
+		AssertNested(original.Tiers, back.Tiers, $"{name} lost a list of decimal arrays:\n{text}");
+		AssertNested(original.Stamps, back.Stamps, $"{name} lost a DateTime's sub-millisecond ticks in a list of lists:\n{text}");
+	}
+
+	[TestMethod]
+	public void Toml_Reports_A_Null_Inner_Item_In_A_Nested_Scalar_List_As_A_Failed_Serialize()
+	{
+		ISerializationProvider serializer = new TomlSerializationProvider();
+		NestedScalarLists original = new() { OptionalGroups = [[null]] };
+
+		using StringWriter writer = new();
+		Assert.IsFalse(serializer.TrySerialize(original, writer));
+	}
+
+	private static void AssertNested<TInner>(IEnumerable<IEnumerable<TInner>> expected, IEnumerable<IEnumerable<TInner>> actual, string message)
+	{
+		List<List<TInner>> expectedRows = [.. expected.Select(row => row.ToList())];
+		List<List<TInner>> actualRows = [.. actual.Select(row => row.ToList())];
+		Assert.AreEqual(expectedRows.Count, actualRows.Count, message);
+		for (int i = 0; i < expectedRows.Count; i++)
+		{
+			CollectionAssert.AreEqual(expectedRows[i], actualRows[i], message);
+		}
+	}
+
+	[TestMethod]
 	public void Toml_Reports_A_Null_Item_In_A_Scalar_List_As_A_Failed_Serialize()
 	{
 		// A TOML array has no null, so writing the list without the item would lose it silently.
@@ -365,6 +413,21 @@ public sealed class SerializationRoundTripTests
 		public Collection<Guid?> OptionalIds { get; set; } = [];
 
 		public Collection<DateTime> Stamps { get; set; } = [];
+	}
+
+	[SuppressMessage("Usage", "CA2227:Collection properties should be read only", Justification = "A settable collection is what a settings class written for a serializer usually has, and not every serializer here fills a read-only one.")]
+	[SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "A jagged array property is one of the shapes under test.")]
+	public sealed class NestedScalarLists
+	{
+		public Collection<Collection<Guid>> Groups { get; set; } = [];
+
+		public TimeSpan[][] Schedules { get; set; } = [];
+
+		public Collection<decimal[]> Tiers { get; set; } = [];
+
+		public Collection<Collection<DateTime>> Stamps { get; set; } = [];
+
+		public Collection<Collection<Guid?>> OptionalGroups { get; set; } = [];
 	}
 
 	public sealed class Scalars
