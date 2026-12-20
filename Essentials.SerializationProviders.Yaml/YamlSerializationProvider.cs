@@ -6,9 +6,11 @@ using ktsu.Essentials;
 using System;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 using System.Reflection;
 using System.Text;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.EventEmitters;
 using YamlDotNet.Serialization.NamingConventions;
@@ -28,6 +30,7 @@ public class YamlSerializationProvider : ISerializationProvider
 	private readonly IDeserializer deserializer = new DeserializerBuilder()
 		.WithNamingConvention(CamelCaseNamingConvention.Instance)
 		.IgnoreUnmatchedProperties()
+		.WithTypeConverter(WideNumberConverter.Instance)
 		.Build();
 
 	// Strings that YAML would read as something else, such as "null", "~" or "true", are quoted, so they
@@ -37,6 +40,7 @@ public class YamlSerializationProvider : ISerializationProvider
 		.WithNamingConvention(CamelCaseNamingConvention.Instance)
 		.WithQuotingNecessaryStrings()
 		.WithEventEmitter(next => new LineBreakPreservingEmitter(next))
+		.WithTypeConverter(WideNumberConverter.Instance)
 		.Build();
 
 	/// <summary>
@@ -57,6 +61,90 @@ public class YamlSerializationProvider : ISerializationProvider
 			}
 
 			base.Emit(eventInfo, emitter);
+		}
+	}
+
+	/// <summary>
+	/// Writes <see cref="BigInteger"/>, <c>Half</c>, <c>Int128</c> and <c>UInt128</c> as plain invariant scalars and
+	/// reads them back. YamlDotNet has no converter for any of them, so it wrote their public properties instead
+	/// (<c>{}</c>, or <c>isZero</c>, <c>sign</c> and the like for a <see cref="BigInteger"/>), which read back as
+	/// zero while the serialize reported success (issue #219). A <c>Half</c> is written with <c>"R"</c> so it reads
+	/// back to the same value.
+	/// </summary>
+	private sealed class WideNumberConverter : IYamlTypeConverter
+	{
+		internal static readonly WideNumberConverter Instance = new();
+
+		public bool Accepts(Type type)
+		{
+			Type underlying = Nullable.GetUnderlyingType(type) ?? type;
+			return underlying == typeof(BigInteger)
+#if NET5_0_OR_GREATER
+				|| underlying == typeof(Half)
+#endif
+#if NET7_0_OR_GREATER
+				|| underlying == typeof(Int128)
+				|| underlying == typeof(UInt128)
+#endif
+				;
+		}
+
+		public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
+		{
+			Scalar scalar = parser.Consume<Scalar>();
+			Type? underlying = Nullable.GetUnderlyingType(type);
+			if (underlying is not null && scalar.Style == ScalarStyle.Plain
+				&& scalar.Value is "" or "~" or "null" or "Null" or "NULL")
+			{
+				return null;
+			}
+
+			Type target = underlying ?? type;
+			string text = scalar.Value;
+			try
+			{
+#if NET5_0_OR_GREATER
+				if (target == typeof(Half))
+				{
+					return Half.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+				}
+#endif
+#if NET7_0_OR_GREATER
+				if (target == typeof(Int128))
+				{
+					return Int128.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+				}
+
+				if (target == typeof(UInt128))
+				{
+					return UInt128.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+				}
+#endif
+				return BigInteger.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
+			}
+			catch (FormatException ex)
+			{
+				throw new YamlException(scalar.Start, scalar.End, $"'{text}' is not a valid {target.Name}.", ex);
+			}
+			catch (OverflowException ex)
+			{
+				throw new YamlException(scalar.Start, scalar.End, $"'{text}' is out of range for {target.Name}.", ex);
+			}
+		}
+
+		public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
+		{
+			string text = value switch
+			{
+				null => "null",
+#if NET5_0_OR_GREATER
+				Half half => half.ToString("R", CultureInfo.InvariantCulture),
+#endif
+				IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
+				_ => value.ToString() ?? string.Empty,
+			};
+
+			emitter.Emit(new Scalar(AnchorName.Empty, TagName.Empty, text, ScalarStyle.Plain, isPlainImplicit: true, isQuotedImplicit: false));
 		}
 	}
 
