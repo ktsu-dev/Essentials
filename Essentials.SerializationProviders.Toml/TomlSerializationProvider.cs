@@ -71,6 +71,11 @@ public class TomlSerializationProvider : ISerializationProvider
 	/// most of which it writes as strings. Tomlyn runs <see cref="TomlModelOptions.ConvertToToml"/> on a list or array as a whole, never on
 	/// its items, so without this a <c>List&lt;Guid&gt;</c> would be written as empty tables that read back as
 	/// defaults (issue #207). Reading needs nothing extra: Tomlyn runs <see cref="ToModelValue"/> on each item.
+	/// <para>
+	/// An item that is itself such a sequence counts too, at any depth, so a <c>List&lt;List&lt;Guid&gt;&gt;</c> or a
+	/// <c>TimeSpan[][]</c> is written item by item as well (issue #217). <see cref="ToTomlArray"/> sends each inner
+	/// sequence back through <see cref="ToTomlValue"/>, which makes it a nested array of converted items.
+	/// </para>
 	/// </summary>
 	private static bool HasStringWrittenItems(Type type)
 	{
@@ -82,6 +87,12 @@ public class TomlSerializationProvider : ISerializationProvider
 				item = Nullable.GetUnderlyingType(item) ?? item;
 				if (item == typeof(Guid) || item == typeof(decimal) || item == typeof(TimeSpan) || typeof(Uri).IsAssignableFrom(item)
 					|| item == typeof(char) || item == typeof(Version) || item == typeof(DateTimeOffset) || item == typeof(DateTime))
+				{
+					return true;
+				}
+
+				if (item != typeof(string) && item != type && typeof(IEnumerable).IsAssignableFrom(item)
+					&& !typeof(IDictionary).IsAssignableFrom(item) && HasStringWrittenItems(item))
 				{
 					return true;
 				}
