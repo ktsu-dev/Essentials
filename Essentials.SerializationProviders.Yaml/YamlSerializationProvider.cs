@@ -27,7 +27,7 @@ public class YamlSerializationProvider : ISerializationProvider
 
 	// Unmatched keys are ignored, as the JSON providers do, so a record written before a property was
 	// removed or renamed still loads instead of reading back as default.
-	private readonly IDeserializer deserializer = new DeserializerBuilder()
+	private readonly IDeserializer deserializer = WithDateTypeConverters(new DeserializerBuilder())
 		.WithNamingConvention(CamelCaseNamingConvention.Instance)
 		.IgnoreUnmatchedProperties()
 		.WithTypeConverter(WideNumberConverter.Instance)
@@ -36,12 +36,96 @@ public class YamlSerializationProvider : ISerializationProvider
 	// Strings that YAML would read as something else, such as "null", "~" or "true", are quoted, so they
 	// read back as the strings they were instead of as null or another type. Strings whose line breaks a
 	// block scalar would change are double-quoted; see LineBreakPreservingEmitter.
-	private readonly ISerializer serializer = new SerializerBuilder()
+	private readonly ISerializer serializer = WithDateTypeConverters(new SerializerBuilder())
 		.WithNamingConvention(CamelCaseNamingConvention.Instance)
 		.WithQuotingNecessaryStrings()
 		.WithEventEmitter(next => new LineBreakPreservingEmitter(next))
 		.WithTypeConverter(WideNumberConverter.Instance)
 		.Build();
+
+	/// <summary>
+	/// Writes <see cref="DateTimeOffset"/>, <see cref="System.Version"/>, <c>DateOnly</c> and <c>TimeOnly</c> as
+	/// plain invariant scalars and reads them back. YamlDotNet registers no converter for any of them, so it
+	/// wrote their public properties, which read back as default while the serialize reported success
+	/// (issue #176).
+	/// </summary>
+	private static TBuilder WithDateTypeConverters<TBuilder>(TBuilder builder)
+		where TBuilder : BuilderSkeleton<TBuilder> =>
+		builder.WithTypeConverter(TextScalarConverter.Instance);
+
+	/// <summary>
+	/// Writes a <see cref="DateTimeOffset"/>, <see cref="System.Version"/>, <c>DateOnly</c> or <c>TimeOnly</c> as one
+	/// invariant scalar and parses it back. A <see cref="DateTimeOffset"/> is written round-trip (<c>"O"</c>) and read
+	/// with any offset or fraction, as YamlDotNet read it before, so files written by hand still load. A <c>DateOnly</c> is written <c>yyyy-MM-dd</c> and a <c>TimeOnly</c> <c>HH:mm:ss</c> with any
+	/// fraction of a second, the forms a person writes by hand, which also read back.
+	/// </summary>
+	private sealed class TextScalarConverter : IYamlTypeConverter
+	{
+		internal static readonly TextScalarConverter Instance = new();
+
+		public bool Accepts(Type type)
+		{
+			Type underlying = Nullable.GetUnderlyingType(type) ?? type;
+			return underlying == typeof(DateTimeOffset)
+				|| underlying == typeof(System.Version)
+#if NET6_0_OR_GREATER
+				|| underlying == typeof(DateOnly)
+				|| underlying == typeof(TimeOnly)
+#endif
+				;
+		}
+
+		public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
+		{
+			Scalar scalar = parser.Consume<Scalar>();
+			Type target = Nullable.GetUnderlyingType(type) ?? type;
+			bool nullable = !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
+			if (nullable && scalar.Style == ScalarStyle.Plain
+				&& scalar.Value is "" or "~" or "null" or "Null" or "NULL")
+			{
+				return null;
+			}
+
+			string text = scalar.Value;
+			try
+			{
+#if NET6_0_OR_GREATER
+				if (target == typeof(DateOnly))
+				{
+					return DateOnly.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.None);
+				}
+
+				if (target == typeof(TimeOnly))
+				{
+					return TimeOnly.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.None);
+				}
+#endif
+				return target == typeof(DateTimeOffset)
+					? DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.None)
+					: System.Version.Parse(text);
+			}
+			catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException)
+			{
+				throw new YamlException(scalar.Start, scalar.End, $"'{text}' is not a valid {target.Name}.", ex);
+			}
+		}
+
+		public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
+		{
+			string text = value switch
+			{
+				null => "null",
+				DateTimeOffset instant => instant.ToString("O", CultureInfo.InvariantCulture),
+#if NET6_0_OR_GREATER
+				DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+				TimeOnly time => time.ToString("HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture).TrimEnd('.'),
+#endif
+				_ => value.ToString() ?? string.Empty,
+			};
+
+			emitter.Emit(new Scalar(AnchorName.Empty, TagName.Empty, text, ScalarStyle.Plain, isPlainImplicit: true, isQuotedImplicit: false));
+		}
+	}
 
 	/// <summary>
 	/// Writes a string holding a line break other than <c>\n</c> as a double-quoted scalar. YamlDotNet would

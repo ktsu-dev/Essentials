@@ -52,12 +52,11 @@ public sealed class SerializationRoundTripTests
 		Assert.AreEqual(3, back.Inner?.Value, $"{name} lost a nested object:\n{text}");
 	}
 
-	// YAML is left out: it writes a Uri as its properties and cannot read a DateTimeOffset back, which is a
-	// separate gap from the TOML one this covers.
 	public static IEnumerable<object[]> ScalarSerializers =>
 	[
 		[new JsonSerializationProvider(), nameof(JsonSerializationProvider)],
 		[new NewtonsoftJsonSerializationProvider(), nameof(NewtonsoftJsonSerializationProvider)],
+		[new YamlSerializationProvider(), nameof(YamlSerializationProvider)],
 		[new TomlSerializationProvider(), nameof(TomlSerializationProvider)],
 	];
 
@@ -86,6 +85,11 @@ public sealed class SerializationRoundTripTests
 			// TOML wrote a DateTime at millisecond precision, so the ticks below a millisecond were lost
 			// while the serialize reported success (issue #214).
 			Stamp = new DateTime(2026, 12, 18, 10, 20, 30, DateTimeKind.Unspecified).AddTicks(1234567),
+
+			// YAML wrote a DateTimeOffset, DateOnly, TimeOnly and Version as maps of their properties, which read
+			// back as defaults while the serialize reported success (issue #176).
+			Birthday = new DateOnly(2000, 5, 6),
+			Alarm = new TimeOnly(7, 30, 15).Add(TimeSpan.FromTicks(1234567)),
 		};
 
 		using StringWriter writer = new();
@@ -105,6 +109,8 @@ public sealed class SerializationRoundTripTests
 		Assert.AreEqual(original.Recorded.Offset, back.Recorded.Offset, $"{name} lost a DateTimeOffset's offset:\n{text}");
 		Assert.AreEqual(original.Schema, back.Schema, $"{name} lost a Version:\n{text}");
 		Assert.AreEqual(original.Stamp, back.Stamp, $"{name} lost a DateTime's sub-millisecond ticks:\n{text}");
+		Assert.AreEqual(original.Birthday, back.Birthday, $"{name} lost a DateOnly:\n{text}");
+		Assert.AreEqual(original.Alarm, back.Alarm, $"{name} lost a TimeOnly:\n{text}");
 	}
 
 	[TestMethod]
@@ -451,5 +457,9 @@ public sealed class SerializationRoundTripTests
 		public Version? Schema { get; set; }
 
 		public DateTime Stamp { get; set; }
+
+		public DateOnly Birthday { get; set; }
+
+		public TimeOnly Alarm { get; set; }
 	}
 }
