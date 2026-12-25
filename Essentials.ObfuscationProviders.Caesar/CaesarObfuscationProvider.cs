@@ -4,6 +4,8 @@ namespace ktsu.Essentials.ObfuscationProviders.Caesar;
 
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using ktsu.Essentials;
 
 /// <summary>
@@ -114,6 +116,74 @@ public class CaesarObfuscationProvider(byte shift = 13) : IObfuscationProvider
 				},
 				destination);
 
+			return true;
+		}
+		catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException)
+		{
+			// A stream that cannot be read or written is a failure to report, as the encoder-backed
+			// obfuscators already do (issue #86).
+			return false;
+		}
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Reads and writes with <c>ReadAsync</c>/<c>WriteAsync</c>, so no thread is held (issue #172).</remarks>
+	public async Task<bool> TryObfuscateAsync(Stream data, Stream destination, CancellationToken cancellationToken = default)
+	{
+		if (data is null || destination is null)
+		{
+			return false;
+		}
+
+		cancellationToken.ThrowIfCancellationRequested();
+
+		try
+		{
+			await StreamChunks.ForEachAsync(
+				data,
+				chunk =>
+				{
+					for (int i = 0; i < chunk.Length; i++)
+					{
+						chunk[i] = (byte)(chunk[i] + _shift);
+					}
+				},
+				destination,
+				cancellationToken).ConfigureAwait(false);
+			return true;
+		}
+		catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException)
+		{
+			// A stream that cannot be read or written is a failure to report, as the encoder-backed
+			// obfuscators already do (issue #86).
+			return false;
+		}
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Reads and writes with <c>ReadAsync</c>/<c>WriteAsync</c>, so no thread is held (issue #172).</remarks>
+	public async Task<bool> TryDeobfuscateAsync(Stream obfuscatedData, Stream destination, CancellationToken cancellationToken = default)
+	{
+		if (obfuscatedData is null || destination is null)
+		{
+			return false;
+		}
+
+		cancellationToken.ThrowIfCancellationRequested();
+
+		try
+		{
+			await StreamChunks.ForEachAsync(
+				obfuscatedData,
+				chunk =>
+				{
+					for (int i = 0; i < chunk.Length; i++)
+					{
+						chunk[i] = (byte)(chunk[i] - _shift);
+					}
+				},
+				destination,
+				cancellationToken).ConfigureAwait(false);
 			return true;
 		}
 		catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException)

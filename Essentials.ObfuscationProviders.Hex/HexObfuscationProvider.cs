@@ -5,6 +5,8 @@ namespace ktsu.Essentials.ObfuscationProviders.Hex;
 using ktsu.Essentials;
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 /// <summary>
 /// An obfuscation provider that composes a Hex <see cref="IEncodingProvider"/>: obfuscation is hex
@@ -36,9 +38,19 @@ public class HexObfuscationProvider : IObfuscationProvider
 	public bool TryObfuscate(Stream data, Stream destination) => _encoder.TryEncode(data, destination);
 
 	/// <inheritdoc/>
+	/// <remarks>Forwards to the encoder's asynchronous stream path, so no synchronous I/O is done (issue #172).</remarks>
+	public Task<bool> TryObfuscateAsync(Stream data, Stream destination, CancellationToken cancellationToken = default)
+		=> _encoder.TryEncodeAsync(data, destination, cancellationToken);
+
+	/// <inheritdoc/>
 	public bool TryDeobfuscate(ReadOnlySpan<byte> obfuscatedData, Span<byte> destination, out int bytesWritten)
 		=> _encoder.TryDecode(obfuscatedData, destination, out bytesWritten);
 
 	/// <inheritdoc/>
 	public bool TryDeobfuscate(Stream obfuscatedData, Stream destination) => _encoder.TryDecode(obfuscatedData, destination);
+
+	/// <inheritdoc/>
+	/// <remarks>Forwards to the encoder's asynchronous stream path, so no synchronous I/O is done (issue #172).</remarks>
+	public Task<bool> TryDeobfuscateAsync(Stream obfuscatedData, Stream destination, CancellationToken cancellationToken = default)
+		=> _encoder.TryDecodeAsync(obfuscatedData, destination, cancellationToken);
 }
