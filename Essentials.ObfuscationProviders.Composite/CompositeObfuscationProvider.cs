@@ -5,6 +5,8 @@ namespace ktsu.Essentials.ObfuscationProviders.Composite;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using ktsu.Essentials;
 
 /// <summary>
@@ -147,6 +149,68 @@ public class CompositeObfuscationProvider : IObfuscationProvider
 			}
 
 			destination.Write(current, 0, current.Length);
+			return true;
+		}
+		catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException)
+		{
+			// A stream that cannot be read or written is a failure to report, as the encoder-backed
+			// obfuscators already do (issue #86).
+			return false;
+		}
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Buffers with <c>CopyToAsync</c> and writes with <c>WriteAsync</c>, so no thread is held (issue #172).</remarks>
+	public async Task<bool> TryObfuscateAsync(Stream data, Stream destination, CancellationToken cancellationToken = default)
+	{
+		if (data is null || destination is null)
+		{
+			return false;
+		}
+
+		cancellationToken.ThrowIfCancellationRequested();
+
+		try
+		{
+			using MemoryStream buffer = new();
+			await data.CopyToAsync(buffer, 81920, cancellationToken).ConfigureAwait(false);
+			if (!TryRunForward(buffer.ToArray(), out byte[] current))
+			{
+				return false;
+			}
+
+			await destination.WriteAsync(current.AsMemory(), cancellationToken).ConfigureAwait(false);
+			return true;
+		}
+		catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException)
+		{
+			// A stream that cannot be read or written is a failure to report, as the encoder-backed
+			// obfuscators already do (issue #86).
+			return false;
+		}
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Buffers with <c>CopyToAsync</c> and writes with <c>WriteAsync</c>, so no thread is held (issue #172).</remarks>
+	public async Task<bool> TryDeobfuscateAsync(Stream obfuscatedData, Stream destination, CancellationToken cancellationToken = default)
+	{
+		if (obfuscatedData is null || destination is null)
+		{
+			return false;
+		}
+
+		cancellationToken.ThrowIfCancellationRequested();
+
+		try
+		{
+			using MemoryStream buffer = new();
+			await obfuscatedData.CopyToAsync(buffer, 81920, cancellationToken).ConfigureAwait(false);
+			if (!TryRunReverse(buffer.ToArray(), out byte[] current))
+			{
+				return false;
+			}
+
+			await destination.WriteAsync(current.AsMemory(), cancellationToken).ConfigureAwait(false);
 			return true;
 		}
 		catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException)

@@ -97,8 +97,17 @@ public interface IObfuscationProvider
 	/// <param name="destination">The destination stream to write the obfuscated data to.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>True if the obfuscation was successful, false otherwise.</returns>
-	public Task<bool> TryObfuscateAsync(ReadOnlyMemory<byte> data, Stream destination, CancellationToken cancellationToken = default)
-		=> ProviderHelpers.RunAsync(() => TryObfuscate(data.Span, destination), cancellationToken);
+	/// <remarks>
+	/// Composes over <see cref="TryObfuscateAsync(Stream, Stream, CancellationToken)"/>, so a provider that declares
+	/// that primitive asynchronously makes this member asynchronous too (issue #172).
+	/// </remarks>
+	public async Task<bool> TryObfuscateAsync(ReadOnlyMemory<byte> data, Stream destination, CancellationToken cancellationToken = default)
+	{
+		using MemoryStream source = new();
+		await source.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+		source.Position = 0;
+		return await TryObfuscateAsync(source, destination, cancellationToken).ConfigureAwait(false);
+	}
 
 	/// <summary>
 	/// Tries to obfuscate the data from the stream and write the result to the destination stream asynchronously.
@@ -125,8 +134,17 @@ public interface IObfuscationProvider
 	/// <param name="data">The data to obfuscate.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The obfuscated data.</returns>
-	public Task<byte[]> ObfuscateAsync(Stream data, CancellationToken cancellationToken = default)
-		=> ProviderHelpers.RunAsync(() => Obfuscate(data), cancellationToken);
+	/// <remarks>
+	/// Composes over <see cref="TryObfuscateAsync(Stream, Stream, CancellationToken)"/>, so a provider that declares
+	/// that primitive asynchronously makes this member asynchronous too (issue #172).
+	/// </remarks>
+	public async Task<byte[]> ObfuscateAsync(Stream data, CancellationToken cancellationToken = default)
+	{
+		using MemoryStream destination = new();
+		return !await TryObfuscateAsync(data, destination, cancellationToken).ConfigureAwait(false)
+			? throw new InvalidOperationException("Obfuscation failed to produce output with the allocated buffer.")
+			: destination.ToArray();
+	}
 
 	/// <summary>
 	/// Obfuscates the data from the string and returns the result asynchronously.
@@ -201,8 +219,17 @@ public interface IObfuscationProvider
 	/// <param name="destination">The destination stream to write the deobfuscated data to.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>True if the deobfuscation was successful, false otherwise.</returns>
-	public Task<bool> TryDeobfuscateAsync(ReadOnlyMemory<byte> obfuscatedData, Stream destination, CancellationToken cancellationToken = default)
-		=> ProviderHelpers.RunAsync(() => TryDeobfuscate(obfuscatedData.Span, destination), cancellationToken);
+	/// <remarks>
+	/// Composes over <see cref="TryDeobfuscateAsync(Stream, Stream, CancellationToken)"/>, so a provider that declares
+	/// that primitive asynchronously makes this member asynchronous too (issue #172).
+	/// </remarks>
+	public async Task<bool> TryDeobfuscateAsync(ReadOnlyMemory<byte> obfuscatedData, Stream destination, CancellationToken cancellationToken = default)
+	{
+		using MemoryStream source = new();
+		await source.WriteAsync(obfuscatedData, cancellationToken).ConfigureAwait(false);
+		source.Position = 0;
+		return await TryDeobfuscateAsync(source, destination, cancellationToken).ConfigureAwait(false);
+	}
 
 	/// <summary>
 	/// Tries to deobfuscate the data from the stream and write the result to the destination stream asynchronously.
@@ -229,8 +256,17 @@ public interface IObfuscationProvider
 	/// <param name="obfuscatedData">The obfuscated data to deobfuscate.</param>
 	/// <param name="cancellationToken">The cancellation token.</param>
 	/// <returns>The deobfuscated data.</returns>
-	public Task<byte[]> DeobfuscateAsync(Stream obfuscatedData, CancellationToken cancellationToken = default)
-		=> ProviderHelpers.RunAsync(() => Deobfuscate(obfuscatedData), cancellationToken);
+	/// <remarks>
+	/// Composes over <see cref="TryDeobfuscateAsync(Stream, Stream, CancellationToken)"/>, so a provider that declares
+	/// that primitive asynchronously makes this member asynchronous too (issue #172).
+	/// </remarks>
+	public async Task<byte[]> DeobfuscateAsync(Stream obfuscatedData, CancellationToken cancellationToken = default)
+	{
+		using MemoryStream destination = new();
+		return !await TryDeobfuscateAsync(obfuscatedData, destination, cancellationToken).ConfigureAwait(false)
+			? throw new InvalidOperationException("Deobfuscation failed to produce output with the allocated buffer.")
+			: destination.ToArray();
+	}
 
 	/// <summary>
 	/// Deobfuscates text produced by <see cref="Obfuscate(string)"/> asynchronously.

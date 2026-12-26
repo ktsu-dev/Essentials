@@ -5,6 +5,8 @@ namespace ktsu.Essentials;
 using System;
 using System.Buffers;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 /// <summary>
 /// Reads a stream a chunk at a time through a pooled buffer, for the providers whose stream paths transform or
@@ -42,6 +44,37 @@ internal static class StreamChunks
 			{
 				action(buffer.AsSpan(0, read));
 				destination?.Write(buffer, 0, read);
+			}
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+		}
+	}
+
+	/// <summary>
+	/// The asynchronous form of <see cref="ForEach"/>: reads with <see cref="Stream.ReadAsync(Memory{byte}, CancellationToken)"/>
+	/// and writes with <see cref="Stream.WriteAsync(ReadOnlyMemory{byte}, CancellationToken)"/>, so no thread is held
+	/// and a stream that refuses synchronous I/O, such as a Kestrel request body, can be used (issue #172).
+	/// </summary>
+	/// <param name="source">The stream to read to its end.</param>
+	/// <param name="action">Receives each chunk in order, synchronously between reads.</param>
+	/// <param name="destination">Where each chunk goes once <paramref name="action"/> has seen it, if anywhere.</param>
+	/// <param name="cancellationToken">The cancellation token.</param>
+	/// <returns>A task that completes once the source has been read to its end.</returns>
+	internal static async Task ForEachAsync(Stream source, ChunkAction action, Stream? destination, CancellationToken cancellationToken)
+	{
+		byte[] buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+		try
+		{
+			int read;
+			while ((read = await source.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+			{
+				action(buffer.AsSpan(0, read));
+				if (destination is not null)
+				{
+					await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+				}
 			}
 		}
 		finally
