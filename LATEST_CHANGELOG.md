@@ -4,6 +4,7 @@ Changes since v2.12.0:
 
 - Move YamlDotNet to 18.1.2 to clear the NU1903 restore failure [patch] (Claude)
 - Make the obfuscators' stream paths genuinely async [minor] (Claude)
+- Write DateTimeOffset, DateOnly, TimeOnly and Version as YAML scalars [patch] (Claude)
 - Test reading hand-written TOML numbers into wide scalars (Claude)
 - Move the TOML wide-scalar tests into their own file (Claude)
 - Move the YAML wide-number test into its own file (Claude)
